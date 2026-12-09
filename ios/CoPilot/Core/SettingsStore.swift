@@ -14,7 +14,7 @@ final class SettingsStore: ObservableObject {
     init() {
         if let data = UserDefaults.standard.data(forKey: defaultsKey),
            var decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
-            restoreSecrets(&decoded)
+            Self.restoreSecrets(&decoded)
             settings = decoded
         } else {
             settings = .preset
@@ -51,7 +51,7 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    private func restoreSecrets(_ snapshot: inout AppSettings) {
+    private static func restoreSecrets(_ snapshot: inout AppSettings) {
         for index in snapshot.mcpServers.indices {
             let account = "mcp.\(snapshot.mcpServers[index].id.uuidString)"
             snapshot.mcpServers[index].authValue = KeychainStore.get(account) ?? ""
