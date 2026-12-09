@@ -5,6 +5,7 @@ struct ChatView: View {
     @EnvironmentObject private var settingsStore: SettingsStore
 
     @State private var input: String = ""
+    @FocusState private var inputFocused: Bool
     @State private var isRunning: Bool = false
     @State private var showSettings: Bool = false
     @State private var showHistory: Bool = false
@@ -48,6 +49,7 @@ struct ChatView: View {
             .padding(.vertical, 12)
         }
         .background(Color(uiColor: .systemGroupedBackground))
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private var welcome: some View {
@@ -98,6 +100,7 @@ struct ChatView: View {
         HStack(alignment: .bottom, spacing: 10) {
             TextField("输入你的问题…", text: $input, axis: .vertical)
                 .lineLimit(1...6)
+                .focused($inputFocused)
                 .textFieldStyle(.plain)
                 .font(.body)
                 .padding(.horizontal, 12)
@@ -126,6 +129,14 @@ struct ChatView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        ToolbarItemGroup(placement: .keyboard) {
+            Spacer()
+            Button {
+                inputFocused = false
+            } label: {
+                Image(systemName: "keyboard.chevron.compact.down")
+            }
+        }
         ToolbarItem(placement: .navigationBarLeading) {
             Button {
                 showHistory = true
@@ -164,6 +175,7 @@ struct ChatView: View {
         guard !text.isEmpty, !isRunning else { return }
         input = ""
         isRunning = true
+        inputFocused = false
 
         let mode = settingsStore.settings.mode
         let turn = conversationStore.beginTurn(prompt: text, mode: mode)
