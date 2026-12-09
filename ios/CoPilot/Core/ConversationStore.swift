@@ -110,6 +110,28 @@ final class ConversationStore: ObservableObject {
         }
     }
 
+    /// 更新（新增或覆盖）一条工具调用记录
+    func upsertToolEvent(_ record: ToolEventRecord, messageID: UUID, turnID: UUID) {
+        mutateTurn(turnID, persist: false) { turn in
+            guard let index = turn.messages.firstIndex(where: { $0.id == messageID }) else { return }
+            if let existing = turn.messages[index].toolEvents.firstIndex(where: { $0.id == record.id }) {
+                turn.messages[index].toolEvents[existing] = record
+            } else {
+                turn.messages[index].toolEvents.append(record)
+            }
+        }
+    }
+
+    /// 追加引用链接
+    func appendCitations(_ urls: [String], messageID: UUID, turnID: UUID) {
+        mutateTurn(turnID, persist: false) { turn in
+            guard let index = turn.messages.firstIndex(where: { $0.id == messageID }) else { return }
+            for url in urls where !turn.messages[index].citations.contains(url) {
+                turn.messages[index].citations.append(url)
+            }
+        }
+    }
+
     func setFinal(messageID: UUID, turnID: UUID) {
         mutateTurn(turnID) { turn in
             turn.finalMessageID = messageID
