@@ -88,7 +88,10 @@ struct FilePicker: UIViewControllerRepresentable {
     }
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let types: [UTType] = [.plainText, .text, .json, .commaSeparatedText, .sourceCode, .yaml, .markdown]
+        var types: [UTType] = [.plainText, .text, .json, .commaSeparatedText, .sourceCode, .yaml]
+        if let markdown = UTType(filenameExtension: "md") {
+            types.append(markdown)
+        }
         let controller = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
         controller.delegate = context.coordinator
         controller.allowsMultipleSelection = false
