@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var settingsStore: SettingsStore
+    @EnvironmentObject private var toolRegistry: ToolRegistry
     @Environment(\.dismiss) private var dismiss
 
     @State private var editing: ProviderID = .deepseek
@@ -9,11 +10,16 @@ struct SettingsView: View {
     @State private var showKey: Bool = false
     @State private var testStatus: String?
     @State private var testing = false
+    @State private var serverStatus: String?
+    @State private var showServerEditor = false
+    @State private var editingServer: MCPServerConfig?
 
     var body: some View {
         NavigationStack {
             Form {
                 providerSection
+                capabilitiesSection
+                mcpSection
                 collaborationSection
                 promptSection
                 contextSection
@@ -24,6 +30,11 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showServerEditor) {
+                MCPServerSheet(server: editingServer) { server in
+                    saveServer(server)
                 }
             }
         }
@@ -87,9 +98,24 @@ struct SettingsView: View {
                 .textInputAutocapitalization(.never)
                 .keyboardType(.URL)
 
-            TextField("模型", text: binding(for: \.model))
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+            HStack {
+                TextField("模型", text: binding(for: \.model))
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                Menu {
+                    ForEach(editing.suggestedModels, id: \.self) { model in
+                        Button(model) {
+                            var config = settingsStore.config(for: editing)
+                            config.model = model
+                            settingsStore.update(config: config)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -142,6 +168,79 @@ struct SettingsView: View {
             Text("模型接入")
         } footer: {
             Text("Key 存在手机 Keychain 里，不上传任何服务器。Base URL 与模型名都可以按自己的账号改。")
+        }
+    }
+
+    // MARK: - 能力
+
+    private var capabilitiesSection: some View {
+        Section {
+            Toggle("DeepSeek 联网搜索", isOn: $settingsStore.settings.deepSeekWebSearch)
+            Toggle("MiniMax 联网搜索", isOn: $settingsStore.settings.miniMaxWebSearch)
+            Toggle("手机本地工具", isOn: $settingsStore.settings.localToolsEnabled)
+            Toggle("MCP 工具", isOn: $settingsStore.settings.mcpEnabled)
+            Toggle("执行工具前先问我", isOn: $settingsStore.settings.toolApprovalRequired)
+        } header: {
+            Text("能力")
+        } footer: {
+            Text("联网搜索由模型服务端执行，不需要额外的 Key：DeepSeek 只有 deepseek-flash 系列支持，MiniMax 走 Anthropic 协议。关掉「先问我」后，工具会直接执行。")
+        }
+    }
+
+    // MARK: - MCP
+
+    private var mcpSection: some View {
+        Section {
+            if settingsStore.settings.mcpServers.isEmpty {
+                Text("还没有配置 MCP 服务器")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(settingsStore.settings.mcpServers) { server in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Toggle("", isOn: Binding(
+                            get: { server.enabled },
+                            set: { newValue in
+                                updateServer(server) { $0.enabled = newValue }
+                            }
+                        ))
+                        .labelsHidden()
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(server.name).font(.subheadline.weight(.semibold))
+                            Text(server.url).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer()
+                        Button("删除") {
+                            removeServer(server)
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                    }
+                }
+            }
+            Button {
+                editingServer = nil
+                showServerEditor = true
+            } label: {
+                Label("添加 MCP 服务器", systemImage: "plus.circle")
+            }
+            if !settingsStore.settings.mcpServers.isEmpty {
+                Button {
+                    for server in settingsStore.settings.mcpServers where server.enabled {
+                        connect(server: server)
+                    }
+                } label: {
+                    Label("重新连接全部", systemImage: "arrow.clockwise")
+                }
+            }
+            if let status = serverStatus {
+                Text(status).font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("MCP 服务器")
+        } footer: {
+            Text("MCP 让 App 调用你自己服务器上的工具（比如跑命令、读写文件），能力上限就是你给它开的那些。鉴权值存在本机 Keychain。")
         }
     }
 
@@ -250,6 +349,41 @@ struct SettingsView: View {
                 settingsStore.update(config: config)
             }
         )
+    }
+
+    private func updateServer(_ server: MCPServerConfig, _ mutate: (inout MCPServerConfig) -> Void) {
+        var list = settingsStore.settings.mcpServers
+        guard let index = list.firstIndex(where: { $0.id == server.id }) else { return }
+        mutate(&list[index])
+        settingsStore.settings.mcpServers = list
+    }
+
+    private func removeServer(_ server: MCPServerConfig) {
+        toolRegistry.disconnect(serverID: server.id)
+        settingsStore.settings.mcpServers.removeAll { $0.id == server.id }
+    }
+
+    private func saveServer(_ server: MCPServerConfig) {
+        var list = settingsStore.settings.mcpServers
+        if let index = list.firstIndex(where: { $0.id == server.id }) {
+            list[index] = server
+        } else {
+            list.append(server)
+        }
+        settingsStore.settings.mcpServers = list
+        connect(server: server)
+    }
+
+    private func connect(server: MCPServerConfig) {
+        serverStatus = "正在连接 (server.name)…"
+        Task { @MainActor in
+            do {
+                let tools = try await toolRegistry.connect(server: server)
+                serverStatus = "\(server.name) 连接成功，可用工具 \(tools.count) 个"
+            } catch {
+                serverStatus = "\(server.name) 连接失败：\(error.localizedDescription)"
+            }
+        }
     }
 
     /// 按供应商各自维护草稿：切换供应商不会把 Key 串到另一个供应商上
