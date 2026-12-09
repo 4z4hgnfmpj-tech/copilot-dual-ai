@@ -48,6 +48,14 @@ struct MessageBubbleView: View {
                 }
             }
 
+            if !message.toolEvents.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(message.toolEvents) { record in
+                        ToolEventView(record: record)
+                    }
+                }
+            }
+
             if message.content.isEmpty && message.errorText == nil {
                 ProgressView().controlSize(.small)
             } else {
@@ -55,6 +63,21 @@ struct MessageBubbleView: View {
                     .font(.body)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if !message.citations.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("引用来源", systemImage: "link")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(message.citations.prefix(8), id: \.self) { url in
+                        Link(destination: URL(string: url) ?? URL(string: "about:blank")!) {
+                            Text(url)
+                                .font(.caption2)
+                                .lineLimit(1)
+                        }
+                    }
+                }
             }
 
             if let error = message.errorText {
