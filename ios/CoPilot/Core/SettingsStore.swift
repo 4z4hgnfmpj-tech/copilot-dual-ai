@@ -13,7 +13,8 @@ final class SettingsStore: ObservableObject {
 
     init() {
         if let data = UserDefaults.standard.data(forKey: defaultsKey),
-           let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
+           var decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
+            restoreSecrets(&decoded)
             settings = decoded
         } else {
             settings = .preset
@@ -33,8 +34,27 @@ final class SettingsStore: ObservableObject {
     }
 
     private func persist() {
-        if let data = try? JSONEncoder().encode(settings) {
+        var snapshot = settings
+        // MCP 鉴权值存 Keychain，不明文进 UserDefaults
+        for index in snapshot.mcpServers.indices {
+            let server = snapshot.mcpServers[index]
+            let account = "mcp.\(server.id.uuidString)"
+            if server.authValue.isEmpty {
+                KeychainStore.delete(account)
+            } else {
+                KeychainStore.set(server.authValue, for: account)
+            }
+            snapshot.mcpServers[index].authValue = ""
+        }
+        if let data = try? JSONEncoder().encode(snapshot) {
             UserDefaults.standard.set(data, forKey: defaultsKey)
+        }
+    }
+
+    private func restoreSecrets(_ snapshot: inout AppSettings) {
+        for index in snapshot.mcpServers.indices {
+            let account = "mcp.\(snapshot.mcpServers[index].id.uuidString)"
+            snapshot.mcpServers[index].authValue = KeychainStore.get(account) ?? ""
         }
     }
 
