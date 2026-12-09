@@ -55,7 +55,7 @@ enum AgentRole: String {
 }
 
 /// 附件（图片 / 文本文件）
-struct AgentAttachment: Equatable {
+struct AgentAttachment: Identifiable, Equatable {
     var id: UUID = UUID()
     var name: String
     var mimeType: String
