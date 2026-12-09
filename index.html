@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>协同助手 CoPilot · 下载</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 22px 18px 48px;
+    font: 16px/1.65 -apple-system, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    background: linear-gradient(180deg,#0d1424 0%,#131c30 60%,#0d1424 100%);
+    color: #e8ecf6; min-height: 100vh;
+  }
+  .wrap { max-width: 560px; margin: 0 auto; }
+  .logo { width: 76px; height: 76px; border-radius: 17px; box-shadow: 0 8px 26px rgba(47,123,255,.35); }
+  h1 { font-size: 23px; margin: 16px 0 4px; letter-spacing: .5px; }
+  .sub { color: #8f9bb5; font-size: 14px; margin-bottom: 22px; }
+  .btn {
+    display: block; width: 100%; text-align: center; text-decoration: none;
+    background: linear-gradient(135deg,#2f7bff,#8b5cf6); color: #fff;
+    font-size: 18px; font-weight: 700; padding: 17px 18px; border-radius: 15px;
+    box-shadow: 0 10px 26px rgba(47,123,255,.32);
+  }
+  .btn.ghost { background: #1b2436; border: 1px solid #2c3852; box-shadow: none; font-size: 15px; font-weight: 600; margin-top: 10px; }
+  .meta { margin: 14px 0 26px; font-size: 13px; color: #8f9bb5; text-align: center; }
+  .card { background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.08); border-radius: 15px; padding: 16px 18px; margin-bottom: 14px; }
+  .card h2 { font-size: 15px; margin: 0 0 10px; color: #b8c4dd; letter-spacing: .6px; }
+  ol, ul { margin: 0; padding-left: 20px; }
+  li { margin-bottom: 9px; font-size: 15px; }
+  code, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; color: #7fd0a8; word-break: break-all; }
+  .tag { display: inline-block; background: rgba(143,155,181,.14); border: 1px solid rgba(143,155,181,.25); color: #b9c4da; font-size: 12px; padding: 2px 9px; border-radius: 20px; margin: 0 5px 5px 0; }
+  .warn { border-color: rgba(255,170,60,.3); background: rgba(255,170,60,.08); }
+  .warn h2 { color: #ffc46b; }
+  footer { margin-top: 26px; font-size: 12px; color: #6b7791; text-align: center; line-height: 1.8; }
+  a { color: #6ea8ff; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <img class="logo" src="CoPilot-1.0.0-unsigned.ipa" alt="" style="display:none">
+  <h1>协同助手 CoPilot</h1>
+  <div class="sub">DeepSeek + MiniMax 双模型协同 · 未签名 arm64 真机包</div>
+
+  <a class="btn" href="CoPilot-1.0.0-unsigned.ipa" download="CoPilot-1.0.0-unsigned.ipa">⬇︎ 下载未签名 IPA（301 KB）</a>
+  <a class="btn ghost" href="CoPilot-1.0.0-unsigned.ipa">在新标签页打开（Safari 会直接下载）</a>
+  <div class="meta">iOS 16.0+ · arm64 真机 · 未签名（需巨魔 TrollStore 安装）</div>
+
+  <div class="card">
+    <h2>安装步骤</h2>
+    <ol>
+      <li>点上面按钮下载，会自动存进「文件」App 的<b>下载</b>目录</li>
+      <li>打开 <b>TrollStore</b>（巨魔）→ 左下角 <b>Settings</b> → 打开 <b>Show Sideloaded Apps</b></li>
+      <li>回到 TrollStore 主界面点 <b>＋</b> → 在「文件」里选 <code>CoPilot-1.0.0-unsigned.ipa</code> → <b>Install</b></li>
+    </ol>
+  </div>
+
+  <div class="card warn">
+    <h2>注意</h2>
+    <ul>
+      <li>iOS 本身不认 .ipa，所以直接点开会提示「无法预览」，那是正常的，<b>不是文件坏了</b>。必须通过 TrollStore 安装。</li>
+      <li>巨魔 TrollStore 2.1.1 支持 <b>iOS 14.0 ~ 18.5</b>。如果你的系统是 18.6 以上 / iOS 19，请改用 SideStore 侧载（同一个文件）。</li>
+      <li>第一次打开要填两个 API Key：DeepSeek 和 MiniMax。Key 只存在手机 Keychain 里。</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>它能干什么</h2>
+    <ul>
+      <li>四种协同模式：单模型 / 接力优化 / 并行双答+融合 / 互评改进</li>
+      <li>每个阶段的模型和提示词都能自己配，思考过程可展开查看</li>
+      <li>DeepSeek 与 MiniMax 国内站 / 国际站都内置，设置页一键切换</li>
+    </ul>
+    <div style="margin-top:12px">
+      <span class="tag">SSE 流式输出</span><span class="tag">Keychain 存 Key</span><span class="tag">本地历史</span><span class="tag">无后端无遥测</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>校验信息</h2>
+    <div class="mono">sha256&nbsp;f32068188475fa186ca2ff1ef73cd24941f5eb5291e87636767f3781cec059dc<br>
+    bundle&nbsp;&nbsp;com.copilot.dualai<br>
+    min iOS&nbsp;16.0 · DTXcode 16.4</div>
+  </div>
+
+  <footer>
+    源码与构建流水线：github.com/4z4hgnfmpj-tech/copilot-dual-ai<br>
+    无签名 / 无描述文件 / 无后端服务
+  </footer>
+</div>
+</body>
+</html>
