@@ -14,7 +14,10 @@ SCHEME="CoPilot"
 BUILD_DIR="$ROOT/build"
 DIST_DIR="$ROOT/dist"
 VERSION="${VERSION:-1.0.0}"
-MARKETING_VERSION="${MARKETING_VERSION:-1.0.0}"
+# App 内的版本号跟随 VERSION，避免出现「文件名是 1.0.1、包内还是 1.0.0」
+MARKETING_VERSION="${MARKETING_VERSION:-$VERSION}"
+# build 号用于区分同版本的不同构建，发布新版时递增
+CURRENT_PROJECT_VERSION="${CURRENT_PROJECT_VERSION:-2}"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "✗ 构建 iOS 需要 macOS + Xcode。请用 GitHub Actions（.github/workflows/ios-unsigned-ipa.yml）。" >&2
