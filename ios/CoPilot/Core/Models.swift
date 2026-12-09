@@ -27,9 +27,24 @@ enum ProviderID: String, Codable, CaseIterable, Identifiable, Hashable {
 
     static func defaultModel(for provider: ProviderID) -> String {
         switch provider {
-        case .deepseek: return "deepseek-v4-flash"
+        case .deepseek: return "deepseek-flash"
         case .minimax: return "MiniMax-M4"
         }
+    }
+
+    /// 设置页里可选的模型
+    var suggestedModels: [String] {
+        switch self {
+        case .deepseek:
+            return ["deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"]
+        case .minimax:
+            return ["MiniMax-M4", "MiniMax-M3.1-Flash", "MiniMax-M3"]
+        }
+    }
+
+    /// 该模型是否支持 DeepSeek 内置联网搜索（只有 deepseek-flash 系列支持）
+    static func supportsServerSearch(model: String) -> Bool {
+        model.hasPrefix("deepseek-flash")
     }
 }
 
@@ -92,7 +107,7 @@ struct ProviderConfig: Codable, Equatable, Identifiable {
         id: .deepseek,
         name: "DeepSeek",
         baseURL: "https://api.deepseek.com/v1",
-        model: "deepseek-v4-flash",
+        model: "deepseek-flash",
         temperature: 0.7,
         maxTokens: 4096,
         reasoningEffort: "",
@@ -121,6 +136,36 @@ struct ProviderConfig: Codable, Equatable, Identifiable {
     }
 }
 
+// MARK: - MCP 服务器
+
+/// 一个 MCP（Model Context Protocol）服务器配置
+struct MCPServerConfig: Codable, Identifiable, Equatable {
+    var id: UUID = UUID()
+    var name: String
+    /// Streamable HTTP 端点，例如 https://host/mcp
+    var url: String
+    var enabled: Bool = true
+    /// 鉴权头名称，如 Authorization / X-API-Key（值存 Keychain）
+    var authHeaderName: String = "Authorization"
+    /// 鉴权值（存 Keychain，不明文落盘）
+    var authValue: String = ""
+    /// 只启用这些工具（空 = 全部启用）
+    var enabledTools: [String] = []
+}
+
+// MARK: - 工具调用记录
+
+/// 一次工具调用的过程记录，用于在气泡里展示
+struct ToolEventRecord: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var argumentsJSON: String
+    var result: String?
+    var isError: Bool = false
+    /// 是否被用户拒绝
+    var rejected: Bool = false
+}
+
 // MARK: - 消息
 
 enum MessageRole: String, Codable {
@@ -138,6 +183,8 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var reasoning: String?
     var isStreaming: Bool
     var errorText: String?
+    var toolEvents: [ToolEventRecord]
+    var citations: [String]
     var createdAt: Date
 
     init(id: UUID = UUID(),
@@ -148,6 +195,8 @@ struct ChatMessage: Codable, Identifiable, Equatable {
          reasoning: String? = nil,
          isStreaming: Bool = false,
          errorText: String? = nil,
+         toolEvents: [ToolEventRecord] = [],
+         citations: [String] = [],
          createdAt: Date = Date()) {
         self.id = id
         self.role = role
@@ -157,11 +206,13 @@ struct ChatMessage: Codable, Identifiable, Equatable {
         self.reasoning = reasoning
         self.isStreaming = isStreaming
         self.errorText = errorText
+        self.toolEvents = toolEvents
+        self.citations = citations
         self.createdAt = createdAt
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, role, provider, stageTitle, content, reasoning, isStreaming, errorText, createdAt
+        case id, role, provider, stageTitle, content, reasoning, isStreaming, errorText, toolEvents, citations, createdAt
     }
 
     init(from decoder: Decoder) throws {
@@ -174,6 +225,8 @@ struct ChatMessage: Codable, Identifiable, Equatable {
         reasoning = try c.decodeIfPresent(String.self, forKey: .reasoning)
         isStreaming = try c.decodeIfPresent(Bool.self, forKey: .isStreaming) ?? false
         errorText = try c.decodeIfPresent(String.self, forKey: .errorText)
+        toolEvents = try c.decodeIfPresent([ToolEventRecord].self, forKey: .toolEvents) ?? []
+        citations = try c.decodeIfPresent([String].self, forKey: .citations) ?? []
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
     }
 }
@@ -275,6 +328,18 @@ struct AppSettings: Codable, Equatable {
     var finalTemplate: String
     var includeHistory: Bool
     var maxHistoryTurns: Int
+    /// DeepSeek 内置联网搜索（需 deepseek-flash 模型）
+    var deepSeekWebSearch: Bool
+    /// MiniMax 内置联网搜索（走 Anthropic 协议）
+    var miniMaxWebSearch: Bool
+    /// 手机本地工具
+    var localToolsEnabled: Bool
+    /// MCP 工具
+    var mcpEnabled: Bool
+    /// 客户端工具执行前是否需要人工确认
+    var toolApprovalRequired: Bool
+    /// MCP 服务器列表
+    var mcpServers: [MCPServerConfig]
 
     static var preset: AppSettings {
         AppSettings(
@@ -291,7 +356,13 @@ struct AppSettings: Codable, Equatable {
             mergeTemplate: "下面是两个模型对同一问题的独立回答。请取长补短、去重纠错，输出一份更完整准确的最终答案，不要复述对比过程。\n\n原问题：{{prompt}}\n\n回答 A：\n{{answerA}}\n\n回答 B：\n{{answerB}}",
             finalTemplate: "请在保持事实准确的前提下，把下面的答案打磨成最终版本：保留结构、补齐细节、去掉冗余，直接输出最终答案。\n\n原问题：{{prompt}}\n\n当前答案：\n{{draft}}",
             includeHistory: true,
-            maxHistoryTurns: 5
+            maxHistoryTurns: 5,
+            deepSeekWebSearch: true,
+            miniMaxWebSearch: true,
+            localToolsEnabled: true,
+            mcpEnabled: true,
+            toolApprovalRequired: true,
+            mcpServers: []
         )
     }
 
