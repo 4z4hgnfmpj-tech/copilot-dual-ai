@@ -130,11 +130,19 @@ def list_run_ids(token, owner, name):
 
 def dispatch(token, owner, name, version):
     path = "/repos/%s/%s/actions/workflows/ios-unsigned-ipa.yml/dispatches" % (owner, name)
-    status, body = api("POST", path, token, {"ref": "main", "inputs": {"version": version}})
-    if status not in (204, 201):
+    payload = {"ref": "main", "inputs": {"version": version}}
+    for attempt in range(1, 13):
+        status, body = api("POST", path, token, payload)
+        if status in (204, 201):
+            log("已触发 workflow_dispatch")
+            return
+        if status == 404:
+            log("工作流还没注册好（第 %d/12 次重试）…" % attempt)
+            time.sleep(5)
+            continue
         log("触发失败（HTTP %s）：%s" % (status, body.get("message", "")))
         die("触发工作流失败", 3)
-    log("已触发 workflow_dispatch")
+    die("工作流始终没有注册，检查 .github/workflows/ios-unsigned-ipa.yml 是否在 main 分支上", 3)
 
 
 def wait_for_run(token, owner, name, known_ids, timeout=2400):
