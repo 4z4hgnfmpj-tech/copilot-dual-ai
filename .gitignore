@@ -1,0 +1,19 @@
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcworkspace/xcuserdata/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# 打包产物
+dist/
+
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
