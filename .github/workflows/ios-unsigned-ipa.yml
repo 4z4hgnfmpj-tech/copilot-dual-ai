@@ -1,0 +1,64 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "IPA 版本号"
+        required: false
+        default: "1.0.0"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build CoPilot unsigned IPA
+    runs-on: macos-14
+    timeout-minutes: 30
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 打印环境
+        run: |
+          echo "Runner: $RUNNER_OS"
+          xcodebuild -version
+          swift --version
+
+      - name: 编译并打包未签名 IPA
+        env:
+          VERSION: ${{ github.event.inputs.version || '1.0.0' }}
+        run: bash scripts/build_unsigned_ipa.sh
+
+      - name: 上传 IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: CoPilot-unsigned-ipa-${{ github.event.inputs.version || '1.0.0' }}
+          path: dist/*.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 上传校验和
+        uses: actions/upload-artifact@v4
+        with:
+          name: CoPilot-sha256
+          path: dist/*.sha256
+          if-no-files-found: ignore
+
+      - name: 上传编译日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build/xcodebuild.log
+          if-no-files-found: ignore
+
