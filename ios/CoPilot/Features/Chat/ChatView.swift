@@ -3,12 +3,17 @@ import SwiftUI
 struct ChatView: View {
     @EnvironmentObject private var conversationStore: ConversationStore
     @EnvironmentObject private var settingsStore: SettingsStore
+    @EnvironmentObject private var toolRegistry: ToolRegistry
 
+    @StateObject private var approvalCenter = ToolApprovalCenter()
     @State private var input: String = ""
     @FocusState private var inputFocused: Bool
     @State private var isRunning: Bool = false
     @State private var showSettings: Bool = false
     @State private var showHistory: Bool = false
+    @State private var showImagePicker: Bool = false
+    @State private var showFilePicker: Bool = false
+    @State private var attachments: [AgentAttachment] = []
     @State private var currentTask: Task<Void, Never>?
 
     var body: some View {
@@ -24,10 +29,35 @@ struct ChatView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView()
                     .environmentObject(settingsStore)
+                    .environmentObject(toolRegistry)
             }
             .sheet(isPresented: $showHistory) {
                 HistoryView()
                     .environmentObject(conversationStore)
+            }
+            .sheet(item: $approvalCenter.pending) { request in
+                ToolApprovalSheet(request: request) { allowed in
+                    approvalCenter.resolve(allowed)
+                }
+            }
+            .sheet(isPresented: $showImagePicker) {
+                ImagePicker { provider in
+                    Task {
+                        let attachment = await AttachmentLoader.imageData(from: provider)
+                        if let attachment {
+                            await MainActor.run { attachments.append(attachment) }
+                        }
+                    }
+                }
+                .ignoresSafeArea()
+            }
+            .sheet(isPresented: $showFilePicker) {
+                FilePicker { url in
+                    if let attachment = AttachmentLoader.textFile(from: url) {
+                        attachments.append(attachment)
+                    }
+                }
+                .ignoresSafeArea()
             }
         }
     }
@@ -56,7 +86,7 @@ struct ChatView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("双模型协同助手")
                 .font(.title2.bold())
-            Text("DeepSeek 与 MiniMax 一起工作：可以接力优化、并行双答后融合，或者互相挑错再改写。")
+            Text("DeepSeek 与 MiniMax 一起工作：可以接力优化、并行双答后融合，或者互相挑错再改写。开了联网搜索后，它们还能自己查资料。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
@@ -97,34 +127,84 @@ struct ChatView: View {
     // MARK: - 输入区
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            TextField("输入你的问题…", text: $input, axis: .vertical)
-                .lineLimit(1...6)
-                .focused($inputFocused)
-                .textFieldStyle(.plain)
-                .font(.body)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+        VStack(spacing: 0) {
+            if !attachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(attachments) { attachment in
+                            attachmentChip(attachment)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                }
+            }
+
+            HStack(alignment: .bottom, spacing: 8) {
+                Menu {
+                    Button {
+                        showImagePicker = true
+                    } label: {
+                        Label("照片", systemImage: "photo")
+                    }
+                    Button {
+                        showFilePicker = true
+                    } label: {
+                        Label("文本文件", systemImage: "doc.text")
+                    }
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 26))
+                        .foregroundStyle(.secondary)
+                }
                 .disabled(isRunning)
 
-            Button {
-                if isRunning {
-                    currentTask?.cancel()
-                    isRunning = false
-                } else {
-                    send()
+                TextField("输入你的问题…", text: $input, axis: .vertical)
+                    .lineLimit(1...6)
+                    .focused($inputFocused)
+                    .textFieldStyle(.plain)
+                    .font(.body)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+                    .disabled(isRunning)
+
+                Button {
+                    if isRunning {
+                        currentTask?.cancel()
+                        isRunning = false
+                    } else {
+                        send()
+                    }
+                } label: {
+                    Image(systemName: isRunning ? "stop.circle.fill" : "arrow.up.circle.fill")
+                        .font(.system(size: 30))
+                        .foregroundStyle(isRunning ? Color.red : Color.accentColor)
                 }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+        }
+        .background(.bar)
+    }
+
+    private func attachmentChip(_ attachment: AgentAttachment) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: attachment.isImage ? "photo" : "doc.text")
+            Text(attachment.name)
+                .lineLimit(1)
+            Button {
+                attachments.removeAll { $0.id == attachment.id }
             } label: {
-                Image(systemName: isRunning ? "stop.circle.fill" : "arrow.up.circle.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(isRunning ? Color.red : Color.accentColor)
+                Image(systemName: "xmark.circle.fill")
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(.bar)
+        .font(.caption)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color(uiColor: .tertiarySystemBackground), in: Capsule())
     }
 
     @ToolbarContentBuilder
@@ -172,20 +252,23 @@ struct ChatView: View {
 
     private func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isRunning else { return }
+        guard !text.isEmpty || !attachments.isEmpty, !isRunning else { return }
+        let pending = attachments
         input = ""
+        attachments = []
         isRunning = true
         inputFocused = false
 
         let mode = settingsStore.settings.mode
-        let turn = conversationStore.beginTurn(prompt: text, mode: mode)
+        let turn = conversationStore.beginTurn(prompt: text.isEmpty ? "（请看附件）" : text, mode: mode)
         let history = buildHistory(excluding: turn.id)
-        let engine = CollaborationEngine(settings: settingsStore.settings) { provider in
-            settingsStore.apiKey(for: provider)
-        }
+        let engine = CollaborationEngine(settings: settingsStore.settings,
+                                         keyProvider: { provider in settingsStore.apiKey(for: provider) },
+                                         registry: toolRegistry,
+                                         approvalProvider: approvalCenter)
 
         currentTask = Task { @MainActor in
-            await engine.run(prompt: text, history: history) { event in
+            await engine.run(prompt: text, attachments: pending, history: history) { event in
                 handle(event, turnID: turn.id)
             }
             isRunning = false
@@ -203,6 +286,10 @@ struct ChatView: View {
             conversationStore.append(delta: text, reasoning: "", to: id, turnID: turnID)
         case .reasoning(let id, let text):
             conversationStore.append(delta: "", reasoning: text, to: id, turnID: turnID)
+        case .toolEvent(let id, let record):
+            conversationStore.upsertToolEvent(record, messageID: id, turnID: turnID)
+        case .citations(let id, let urls):
+            conversationStore.appendCitations(urls, messageID: id, turnID: turnID)
         case .stageFinished(let id):
             conversationStore.markFinished(messageID: id, turnID: turnID, error: nil)
         case .failed(let id, let message):
@@ -214,16 +301,16 @@ struct ChatView: View {
         }
     }
 
-    private func buildHistory(excluding turnID: UUID) -> [ChatCompletionMessage] {
+    private func buildHistory(excluding turnID: UUID) -> [AgentTurn] {
         let settings = settingsStore.settings
         guard settings.includeHistory else { return [] }
         let turns = conversationStore.currentTurns.filter { $0.id != turnID }
         let recent = Array(turns.suffix(settings.maxHistoryTurns))
-        var history: [ChatCompletionMessage] = []
+        var history: [AgentTurn] = []
         for turn in recent {
-            history.append(ChatCompletionMessage(role: "user", content: turn.prompt))
+            history.append(AgentTurn(role: .user, text: turn.prompt))
             if let final = turn.finalMessage, !final.content.isEmpty {
-                history.append(ChatCompletionMessage(role: "assistant", content: final.content))
+                history.append(AgentTurn(role: .assistant, text: final.content))
             }
         }
         return history
