@@ -5,37 +5,47 @@ enum CollaborationEvent {
     case stageStarted(id: UUID, provider: ProviderID, title: String)
     case delta(id: UUID, text: String)
     case reasoning(id: UUID, text: String)
+    case toolEvent(id: UUID, record: ToolEventRecord)
+    case citations(id: UUID, urls: [String])
     case stageFinished(id: UUID)
     case failed(id: UUID, message: String)
     case finished(finalID: UUID?)
 }
 
-/// 协同引擎：把一个用户问题按模式拆成多个模型阶段。
+/// 协同引擎：把一个用户问题按模式拆成多个模型阶段，并驱动工具循环。
 @MainActor
 final class CollaborationEngine {
 
     private let settings: AppSettings
     private let keyProvider: (ProviderID) -> String
+    private let registry: ToolRegistry
+    private let approvalProvider: ToolApprovalProviding?
 
-    init(settings: AppSettings, keyProvider: @escaping (ProviderID) -> String) {
+    init(settings: AppSettings,
+         keyProvider: @escaping (ProviderID) -> String,
+         registry: ToolRegistry,
+         approvalProvider: ToolApprovalProviding? = nil) {
         self.settings = settings
         self.keyProvider = keyProvider
+        self.registry = registry
+        self.approvalProvider = approvalProvider
     }
 
     func run(prompt: String,
-             history: [ChatCompletionMessage],
+             attachments: [AgentAttachment],
+             history: [AgentTurn],
              emit: @escaping (CollaborationEvent) -> Void) async -> [ChatMessage] {
         var produced: [ChatMessage] = []
 
         switch settings.mode {
         case .single:
-            produced = await runSingle(prompt: prompt, history: history, emit: emit)
+            produced = await runSingle(prompt: prompt, attachments: attachments, history: history, emit: emit)
         case .relay:
-            produced = await runRelay(prompt: prompt, history: history, emit: emit)
+            produced = await runRelay(prompt: prompt, attachments: attachments, history: history, emit: emit)
         case .parallel:
-            produced = await runParallel(prompt: prompt, history: history, emit: emit)
+            produced = await runParallel(prompt: prompt, attachments: attachments, history: history, emit: emit)
         case .critique:
-            produced = await runCritique(prompt: prompt, history: history, emit: emit)
+            produced = await runCritique(prompt: prompt, attachments: attachments, history: history, emit: emit)
         }
 
         let finalID = produced.last(where: { $0.errorText == nil })?.id
@@ -46,158 +56,158 @@ final class CollaborationEngine {
     // MARK: - 单模型
 
     private func runSingle(prompt: String,
-                           history: [ChatCompletionMessage],
+                           attachments: [AgentAttachment],
+                           history: [AgentTurn],
                            emit: @escaping (CollaborationEvent) -> Void) async -> [ChatMessage] {
         let provider = settings.draftProvider
-        let name = settings.name(of: provider)
-        let messages = baseMessages(history: history) + [
-            ChatCompletionMessage(role: "user", content: renderTemplate(settings.draftTemplate, ["prompt": prompt]))
-        ]
-        let result = await runStage(provider: provider,
-                                   title: "\(name) 直答",
-                                   messages: messages,
-                                   emit: emit)
-        return [result]
+        let text = renderTemplate(settings.draftTemplate, ["prompt": prompt])
+        let message = await runStage(provider: provider,
+                                     title: "\(settings.name(of: provider)) 直答",
+                                     promptText: text,
+                                     attachments: attachments,
+                                     history: history,
+                                     emit: emit)
+        return [message]
     }
 
-    // MARK: - 接力：A 起草 → B 优化 → (A/B) 定稿
+    // MARK: - 接力：A 起草 → B 优化 → (A) 定稿
 
     private func runRelay(prompt: String,
-                          history: [ChatCompletionMessage],
+                          attachments: [AgentAttachment],
+                          history: [AgentTurn],
                           emit: @escaping (CollaborationEvent) -> Void) async -> [ChatMessage] {
         var produced: [ChatMessage] = []
-        let draftProvider = settings.draftProvider
-        let reviewProvider = settings.reviewProvider
-
         var current = ""
-        var draftMessages = baseMessages(history: history) + [
-            ChatCompletionMessage(role: "user", content: renderTemplate(settings.draftTemplate, ["prompt": prompt]))
-        ]
-        let draft = await runStage(provider: draftProvider,
+
+        let draftText = renderTemplate(settings.draftTemplate, ["prompt": prompt])
+        let draft = await runStage(provider: settings.draftProvider,
                                    title: "① 起草",
-                                   messages: draftMessages,
+                                   promptText: draftText,
+                                   attachments: attachments,
+                                   history: history,
                                    emit: emit)
         produced.append(draft)
         current = draft.content
 
         if settings.relayRounds >= 2 {
-            let refineMessages = baseMessages(history: history) + [
-                ChatCompletionMessage(role: "user", content: renderTemplate(settings.refineTemplate, ["prompt": prompt, "draft": current]))
-            ]
-            let refined = await runStage(provider: reviewProvider,
+            let refineText = renderTemplate(settings.refineTemplate, ["prompt": prompt, "draft": current])
+            let refined = await runStage(provider: settings.reviewProvider,
                                          title: "② 接力优化",
-                                         messages: refineMessages,
+                                         promptText: refineText,
+                                         attachments: attachments,
+                                         history: history,
                                          emit: emit)
             produced.append(refined)
             current = refined.content
         }
 
         if settings.relayRounds >= 3 {
-            let finalMessages = baseMessages(history: history) + [
-                ChatCompletionMessage(role: "user", content: renderTemplate(settings.finalTemplate, ["prompt": prompt, "draft": current]))
-            ]
-            let final = await runStage(provider: draftProvider,
+            let finalText = renderTemplate(settings.finalTemplate, ["prompt": prompt, "draft": current])
+            let final = await runStage(provider: settings.draftProvider,
                                        title: "③ 定稿",
-                                       messages: finalMessages,
+                                       promptText: finalText,
+                                       attachments: attachments,
+                                       history: history,
                                        emit: emit)
             produced.append(final)
         }
-
         return produced
     }
 
     // MARK: - 并行双答 + 融合
 
     private func runParallel(prompt: String,
-                             history: [ChatCompletionMessage],
+                             attachments: [AgentAttachment],
+                             history: [AgentTurn],
                              emit: @escaping (CollaborationEvent) -> Void) async -> [ChatMessage] {
         let providerA = settings.draftProvider
         let providerB = settings.reviewProvider
-        let messagesA = baseMessages(history: history) + [
-            ChatCompletionMessage(role: "user", content: renderTemplate(settings.draftTemplate, ["prompt": prompt]))
-        ]
-        let messagesB = baseMessages(history: history) + [
-            ChatCompletionMessage(role: "user", content: renderTemplate(settings.draftTemplate, ["prompt": prompt]))
-        ]
+        let text = renderTemplate(settings.draftTemplate, ["prompt": prompt])
 
         async let stageA = runStage(provider: providerA,
                                     title: "独立作答 · \(settings.name(of: providerA))",
-                                    messages: messagesA,
+                                    promptText: text,
+                                    attachments: attachments,
+                                    history: history,
                                     emit: emit)
         async let stageB = runStage(provider: providerB,
                                     title: "独立作答 · \(settings.name(of: providerB))",
-                                    messages: messagesB,
+                                    promptText: text,
+                                    attachments: attachments,
+                                    history: history,
                                     emit: emit)
         let (resultA, resultB) = await (stageA, stageB)
 
-        var produced: [ChatMessage] = []
-        produced.append(resultA)
-        produced.append(resultB)
+        var produced: [ChatMessage] = [resultA, resultB]
 
-        let mergeMessages = baseMessages(history: history) + [
-            ChatCompletionMessage(role: "user", content: renderTemplate(settings.mergeTemplate, [
-                "prompt": prompt,
-                "answerA": resultA.content,
-                "answerB": resultB.content
-            ]))
-        ]
+        let mergeText = renderTemplate(settings.mergeTemplate, [
+            "prompt": prompt,
+            "answerA": resultA.content,
+            "answerB": resultB.content
+        ])
         let merged = await runStage(provider: settings.mergeProvider,
                                     title: "融合定稿",
-                                    messages: mergeMessages,
+                                    promptText: mergeText,
+                                    attachments: attachments,
+                                    history: history,
                                     emit: emit)
         produced.append(merged)
         return produced
     }
 
-    // MARK: - 互评：A 作答 → B 挑错改写 → (可选) 定稿
+    // MARK: - 互评：A 作答 → B 挑错并改写 → (融合) 定稿
 
     private func runCritique(prompt: String,
-                             history: [ChatCompletionMessage],
+                             attachments: [AgentAttachment],
+                             history: [AgentTurn],
                              emit: @escaping (CollaborationEvent) -> Void) async -> [ChatMessage] {
         var produced: [ChatMessage] = []
 
-        let draftMessages = baseMessages(history: history) + [
-            ChatCompletionMessage(role: "user", content: renderTemplate(settings.draftTemplate, ["prompt": prompt]))
-        ]
+        let draftText = renderTemplate(settings.draftTemplate, ["prompt": prompt])
         let draft = await runStage(provider: settings.draftProvider,
                                    title: "① 回答",
-                                   messages: draftMessages,
+                                   promptText: draftText,
+                                   attachments: attachments,
+                                   history: history,
                                    emit: emit)
         produced.append(draft)
 
         var current = draft.content
-        let critiqueMessages = baseMessages(history: history) + [
-            ChatCompletionMessage(role: "user", content: renderTemplate(settings.critiqueTemplate, ["prompt": prompt, "draft": current]))
-        ]
+        let critiqueText = renderTemplate(settings.critiqueTemplate, ["prompt": prompt, "draft": current])
         let critique = await runStage(provider: settings.reviewProvider,
                                       title: "② 评审并改进",
-                                      messages: critiqueMessages,
+                                      promptText: critiqueText,
+                                      attachments: attachments,
+                                      history: history,
                                       emit: emit)
         produced.append(critique)
         current = critique.content
 
         if settings.relayRounds >= 3 {
-            let finalMessages = baseMessages(history: history) + [
-                ChatCompletionMessage(role: "user", content: renderTemplate(settings.finalTemplate, ["prompt": prompt, "draft": current]))
-            ]
+            let finalText = renderTemplate(settings.finalTemplate, ["prompt": prompt, "draft": current])
             let final = await runStage(provider: settings.mergeProvider,
                                        title: "③ 定稿",
-                                       messages: finalMessages,
+                                       promptText: finalText,
+                                       attachments: attachments,
+                                       history: history,
                                        emit: emit)
             produced.append(final)
         }
         return produced
     }
 
-    // MARK: - 单阶段执行
+    // MARK: - 单阶段执行（含工具循环）
 
     private func runStage(provider: ProviderID,
                           title: String,
-                          messages: [ChatCompletionMessage],
+                          promptText: String,
+                          attachments: [AgentAttachment],
+                          history: [AgentTurn],
                           emit: @escaping (CollaborationEvent) -> Void) async -> ChatMessage {
         let id = UUID()
         let config = settings.config(for: provider)
         let key = keyProvider(provider)
+
         guard !key.isEmpty else {
             let message = "\(config.name) 的 API Key 未配置，去「设置」里填一下"
             emit(.failed(id: id, message: message))
@@ -206,50 +216,104 @@ final class CollaborationEngine {
 
         emit(.stageStarted(id: id, provider: provider, title: title))
 
+        let backend = makeBackend(provider: provider, config: config, key: key)
+        var tools = registry.tools(localEnabled: settings.localToolsEnabled,
+                                   mcpEnabled: settings.mcpEnabled,
+                                   servers: settings.mcpServers)
+        if !settings.toolApprovalRequired {
+            tools = tools.map { spec in
+                var copy = spec
+                copy.requiresApproval = false
+                return copy
+            }
+        }
+        let runner = AgentRunner(registry: registry, approvalProvider: approvalProvider)
+
         var content = ""
         var reasoning = ""
-        let request = ProviderRequest(config: config, apiKey: key, messages: messages, stream: true)
+        var citations: [String] = []
+        var toolEvents: [ToolEventRecord] = []
 
-        do {
-            let text = try await APIClient.stream(request: request,
-                                                  onDelta: { delta in
-                                                      content += delta
-                                                      emit(.delta(id: id, text: delta))
-                                                  },
-                                                  onReasoning: { part in
-                                                      reasoning += part
-                                                      emit(.reasoning(id: id, text: part))
-                                                  })
-            content = text
-            emit(.stageFinished(id: id))
-            return ChatMessage(id: id,
-                               role: .assistant,
-                               provider: provider,
-                               stageTitle: title,
-                               content: content,
-                               reasoning: reasoning.isEmpty ? nil : reasoning)
-        } catch {
-            let text = (error as? APIError)?.message ?? error.localizedDescription
-            emit(.failed(id: id, message: text))
+        let outcome = await runner.run(prompt: promptText,
+                                       attachments: attachments,
+                                       history: history,
+                                       tools: tools,
+                                       backend: backend) { event in
+            switch event {
+            case .text(let piece):
+                content += piece
+                emit(.delta(id: id, text: piece))
+            case .reasoning(let piece):
+                reasoning += piece
+                emit(.reasoning(id: id, text: piece))
+            case .citations(let urls):
+                citations.append(contentsOf: urls)
+                emit(.citations(id: id, urls: urls))
+            case .toolCallRequested(let call):
+                let record = ToolEventRecord(id: call.id, name: call.name, argumentsJSON: call.argumentsJSON)
+                toolEvents.append(record)
+                emit(.toolEvent(id: id, record: record))
+            case .toolResult(let payload):
+                let record = ToolEventRecord(id: payload.id,
+                                             name: payload.name,
+                                             argumentsJSON: "",
+                                             result: payload.content,
+                                             isError: payload.isError)
+                if let index = toolEvents.firstIndex(where: { $0.id == payload.id }) {
+                    toolEvents[index] = record
+                } else {
+                    toolEvents.append(record)
+                }
+                emit(.toolEvent(id: id, record: record))
+            case .finished:
+                break
+            }
+        }
+
+        if let error = outcome.error {
+            emit(.failed(id: id, message: error))
             return ChatMessage(id: id,
                                role: .assistant,
                                provider: provider,
                                stageTitle: title,
                                content: content,
                                reasoning: reasoning.isEmpty ? nil : reasoning,
-                               errorText: text)
+                               errorText: error,
+                               toolEvents: toolEvents,
+                               citations: citations)
         }
+
+        emit(.stageFinished(id: id))
+        return ChatMessage(id: id,
+                           role: .assistant,
+                           provider: provider,
+                           stageTitle: title,
+                           content: content,
+                           reasoning: reasoning.isEmpty ? nil : reasoning,
+                           toolEvents: toolEvents,
+                           citations: citations)
     }
 
-    // MARK: - 上下文
+    // MARK: - 后端选择
 
-    private func baseMessages(history: [ChatCompletionMessage]) -> [ChatCompletionMessage] {
-        var messages: [ChatCompletionMessage] = []
-        let system = settings.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !system.isEmpty {
-            messages.append(ChatCompletionMessage(role: "system", content: system))
+    private func makeBackend(provider: ProviderID, config: ProviderConfig, key: String) -> ChatBackend {
+        // MiniMax 的内置联网搜索走 Anthropic Messages 协议（服务端工具）
+        if provider == .minimax && settings.miniMaxWebSearch {
+            return AnthropicBackend(config: config,
+                                    apiKey: key,
+                                    systemPrompt: settings.systemPrompt,
+                                    serverTools: ["web_search_20250305"])
         }
-        messages.append(contentsOf: history)
-        return messages
+        // DeepSeek 的内置联网搜索只在 deepseek-flash 系列可用
+        var serverTools: [String] = []
+        if provider == .deepseek,
+           settings.deepSeekWebSearch,
+           ProviderID.supportsServerSearch(model: config.model) {
+            serverTools = ["deepseek_web_search", "deepseek_read_url"]
+        }
+        return OpenAIBackend(config: config,
+                             apiKey: key,
+                             systemPrompt: settings.systemPrompt,
+                             serverTools: serverTools)
     }
 }
