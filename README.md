@@ -63,6 +63,8 @@ git push -u origin main
 - macOS runner 拉 Xcode、编译 Release（真机 arm64）、打包成 `Payload/xxx.app` 再压成 `.ipa`
 - 大约 **3～8 分钟**（看 GitHub 排队情况）
 - 跑完在这次运行的 **Artifacts** 区域下载 `CoPilot-unsigned-ipa-1.0.0`
+- ⚠️ 跑的是 **macos-15** runner：GitHub 已于 2026-11-02 退役 macos-14 镜像，用 macos-14 会因为拿不到 runner 而在几秒内被自动取消
+- 仓库里另有一条 `.github/workflows/ios-unsigned-ipa-alt.yml`，走 `macos-latest` / `macos-15-intel`。arm64 队列紧张时跑那条更快（实测 macos-15-intel ��先拿到 runner）
 - Artifacts 是 zip，解压后拿到 `CoPilot-1.0.0-unsigned.ipa`
 
 > 不想每次都手动点？推一个 `v1.0.0` 这样的 tag，工作流会自动跑：`git tag v1.0.0 && git push origin v1.0.0`。
@@ -279,6 +281,7 @@ copilot-dual-ai/
 │   ├── build_unsigned_ipa.sh     # 构建未签名 IPA（CI 和本地 Mac 通用）
 │   ├── gen_xcodeproj.py          # 重新生成 Xcode 工程
 │   ├── github_release_ipa.py    # 一条命令：建仓库→编译→下载未签名 IPA
+│   ├── push_via_api.py         # 用 Contents API 推代码（git 协议不稳时的备用）
 │   ├── verify_project.py         # 工程结构校验（不需要 Xcode）
 │   ├── make_icon.py              # 重新生成 App 图标
 │   └── check_api.py              # API 自检
