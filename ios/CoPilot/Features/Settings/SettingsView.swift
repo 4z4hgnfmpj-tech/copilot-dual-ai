@@ -5,8 +5,8 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var editing: ProviderID = .deepseek
-    @State private var apiKeyDraft: String = ""
-    @State private var isLoadingKey = false
+    @State private var keyDrafts: [String: String] = [:]
+    @State private var showKey: Bool = false
     @State private var testStatus: String?
     @State private var testing = false
 
@@ -26,8 +26,6 @@ struct SettingsView: View {
                     Button("完成") { dismiss() }
                 }
             }
-            .onAppear { loadKey() }
-            .onChange(of: editing) { _ in loadKey() }
         }
     }
 
@@ -45,14 +43,30 @@ struct SettingsView: View {
             HStack {
                 Text("API Key")
                 Spacer()
-                SecureField("sk-...", text: $apiKeyDraft)
-                    .multilineTextAlignment(.trailing)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .onChange(of: apiKeyDraft) { newValue in
-                        guard !isLoadingKey else { return }
-                        settingsStore.setAPIKey(newValue, for: editing)
+                Group {
+                    if showKey {
+                        TextField("sk-...", text: apiKeyBinding)
+                    } else {
+                        SecureField("sk-...", text: apiKeyBinding)
                     }
+                }
+                .multilineTextAlignment(.trailing)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+
+                Button {
+                    showKey.toggle()
+                } label: {
+                    Image(systemName: showKey ? "eye.slash" : "eye")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if !settingsStore.apiKey(for: editing).isEmpty {
+                Label("已配置，保存在本机 Keychain", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.green)
             }
 
             if editing == .minimax {
@@ -238,10 +252,18 @@ struct SettingsView: View {
         )
     }
 
-    private func loadKey() {
-        isLoadingKey = true
-        apiKeyDraft = settingsStore.apiKey(for: editing)
-        DispatchQueue.main.async { isLoadingKey = false }
+    /// 按供应商各自维护草稿：切换供应商不会把 Key 串到另一个供应商上
+    private var apiKeyBinding: Binding<String> {
+        Binding(
+            get: {
+                if let draft = keyDrafts[editing.rawValue] { return draft }
+                return settingsStore.apiKey(for: editing)
+            },
+            set: { newValue in
+                keyDrafts[editing.rawValue] = newValue
+                settingsStore.setAPIKey(newValue, for: editing)
+            }
+        )
     }
 
     private func testConnection() {
